@@ -106,9 +106,23 @@ def Warp_ExpandDimsOp : WarpIR_Op<"expand_dims", [
   let hasVerifier = 1;
 }
 
+def Warp_ConvertLayoutOp : WarpIR_Op<"convert_layout", [Pure,
+                                        SameOperandsAndResultElementType]> {
+  let summary = "Convert a tensor from one warp distribution to another";
+  let description = [{
+    Re-distributes the elements of `src` according to the distribution of the
+    result type. The logical shape is unchanged; the warp-tile shape and the
+    lane/warp distribution may differ. Plays the role of ttg.convert_layout.
+  }];
+
+  let arguments = (ins AnyRankedTensor:$src);
+  let results = (outs AnyRankedTensor:$result);
+  let assemblyFormat = "$src attr-dict `:` type($src) `->` type($result)";
+  let hasVerifier = 1;
+}
+
 def TT_BroadcastOp : WarpIR_Op<"broadcast", [Pure,
-                                         SameOperandsAndResultElementType,
-                                         SameOperandsAndResultEncoding]> {
+                                         SameOperandsAndResultElementType]> {
     let summary = "broadcast a tensor";
 
     let description = [{

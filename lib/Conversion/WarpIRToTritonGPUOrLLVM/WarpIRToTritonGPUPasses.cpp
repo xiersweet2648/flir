@@ -46,13 +46,19 @@ WarpToTritonGPUTypeConverter::WarpToTritonGPUTypeConverter(
     if (static_cast<int64_t>(shape.size()) != type.getRank())
       return Type(); // inconsistent attribute: fail the conversion
 
-    auto blocked = gpu::BlockedEncodingAttr::get(
-        context, shape, dist.getElementsPerThread(), dist.getOrder(), numWarps,
-        threadsPerWarp, numCTAs);
-
-    // The lane layout recorded in WarpIR must agree with what TritonGPU derives.
-    if (blocked.getThreadsPerWarp() != dist.getThreadsPerWarp())
+    if (dist.getThreadsPerWarp().size() != shape.size() ||
+        dist.getWarpsPerCTA().size() != shape.size())
       return Type();
+
+    // Rebuild exactly the layout WarpIR recorded (lane AND warp distribution).
+    // It must not be re-derived from the shape: e.g. a broadcast result keeps
+    // the layout of its operand, which is not the default layout of its shape.
+    // Only the CTA layout is taken from Triton's default derivation.
+    auto defaultBlocked = gpu::getDefaultBlockedEncoding(
+        context, shape, numWarps, threadsPerWarp, numCTAs);
+    auto blocked = gpu::BlockedEncodingAttr::get(
+        context, dist.getElementsPerThread(), dist.getThreadsPerWarp(),
+        dist.getWarpsPerCTA(), dist.getOrder(), defaultBlocked.getCTALayout());
 
     return RankedTensorType::get(shape, type.getElementType(), blocked);
   });
@@ -125,12 +131,59 @@ public:
   }
 };
 
+/// warp.convert_layout -> ttg.convert_layout.
+class WarpConvertLayoutPattern
+    : public OpConversionPattern<warp::ConvertLayoutOp> {
+public:
+  using OpConversionPattern<warp::ConvertLayoutOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(warp::ConvertLayoutOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Type resultType = getTypeConverter()->convertType(op.getType());
+    if (!resultType)
+      return failure();
+    rewriter.replaceOpWithNewOp<gpu::ConvertLayoutOp>(op, resultType,
+                                                      adaptor.getSrc());
+    return success();
+  }
+};
+
+/// warp.expand_dims -> tt.expand_dims.
+/// TritonGPU requires the operand of tt.expand_dims to carry a slice encoding
+/// of the result layout; same approach as Triton's own TritonExpandDimsPattern.
+class WarpExpandDimsPattern : public OpConversionPattern<warp::ExpandDimsOp> {
+public:
+  using OpConversionPattern<warp::ExpandDimsOp>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(warp::ExpandDimsOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    auto retTy = dyn_cast_or_null<RankedTensorType>(
+        getTypeConverter()->convertType(op.getType()));
+    auto srcTy = dyn_cast<RankedTensorType>(adaptor.getSrc().getType());
+    if (!retTy || !srcTy)
+      return failure();
+    auto parent = dyn_cast_or_null<gpu::BlockedEncodingAttr>(retTy.getEncoding());
+    if (!parent)
+      return failure();
+    Attribute sliceEnc =
+        gpu::SliceEncodingAttr::get(getContext(), op.getAxis(), parent);
+    auto newSrcTy = srcTy.cloneWithEncoding(sliceEnc);
+    Value src = adaptor.getSrc();
+    if (newSrcTy != srcTy)
+      src = gpu::ConvertLayoutOp::create(rewriter, op.getLoc(), newSrcTy, src);
+    rewriter.replaceOpWithNewOp<triton::ExpandDimsOp>(op, src, op.getAxis());
+    return success();
+  }
+};
+
 } // namespace
 
 void populateWarpTensorPatterns(RewritePatternSet &patterns,
                                 TypeConverter &typeConverter) {
   MLIRContext *context = patterns.getContext();
-  patterns.add<RetypeOpPattern<warp::ExpandDimsOp, triton::ExpandDimsOp>,
+  patterns.add<WarpExpandDimsPattern, WarpConvertLayoutPattern,
                RetypeOpPattern<warp::BroadcastOp, triton::BroadcastOp>,
                MakeRangeRestorePattern, ArithConstantRestorePattern>(
       typeConverter, context);

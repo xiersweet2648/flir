@@ -27,7 +27,7 @@ WarpTypeConverter::WarpTypeConverter(MLIRContext *context,
   addConversion([this](RankedTensorType t) -> Type {           
       if (t.getEncoding() || t.getRank() == 0)
         return t;
-      auto warpLayout = inferDistribution(this->context, t.getShape(), this->numWarps, this->threadsPerWarp);
+      auto warpLayout = inferDistribution(this->context, t.getShape(), this->numWarps, this->threadsPerWarp, this->numCTAs);
       auto elementsPerThread = warpLayout.getElementsPerThread();
       auto threadsPerWarp = warpLayout.getThreadsPerWarp();
       SmallVector<int64_t> shapeOfSingleWarp(elementsPerThread.size());
@@ -38,5 +38,26 @@ WarpTypeConverter::WarpTypeConverter(MLIRContext *context,
       auto newType = RankedTensorType::get(shapeOfSingleWarp, t.getElementType(), warpLayout);
       return newType;
     });
+
+  // Same role as TritonGPUTypeConverter's addTargetMaterialization (which
+  // creates ttg.convert_layout): when a pattern receives an operand whose
+  // (already converted) type differs from the type the converter would assign,
+  // bridge the two distributions with an explicit layout conversion.
+  addTargetMaterialization([](OpBuilder &builder, RankedTensorType type,
+                              ValueRange inputs, Location loc) -> Value {
+    if (inputs.size() != 1)
+      return Value();
+    auto srcTy = dyn_cast<RankedTensorType>(inputs[0].getType());
+    if (!srcTy || srcTy == type ||
+        srcTy.getElementType() != type.getElementType())
+      return Value();
+    auto s = dyn_cast_or_null<DistributionAttr>(srcTy.getEncoding());
+    auto d = dyn_cast_or_null<DistributionAttr>(type.getEncoding());
+    if (!s || !d || s.getLogicalShape() != d.getLogicalShape())
+      return Value();
+    return ::mlir::triton::warp::ConvertLayoutOp::create(builder, loc, type,
+                                                         inputs[0])
+        .getResult();
+  });
 
 }

@@ -92,6 +92,7 @@ def Warp_DistributionAttr : WarpIR_Attr<"Distribution", "distributed"> {
       - threadsPerWarp:      lanes per dimension (same meaning as in #ttg.blocked).
       - elements_per_thread: contiguous elements a lane owns per dimension
                              (#ttg.blocked sizePerThread).
+      - warps_per_cta:       warps per dimension (#ttg.blocked warpsPerCTA).
       - order:               dimensions from fastest to slowest changing.
       - logical_shape:       shape of the tensor before it was reduced to a warp
                              tile. Needed to rebuild the full tensor type when
@@ -109,6 +110,7 @@ def Warp_DistributionAttr : WarpIR_Attr<"Distribution", "distributed"> {
     "int64_t":$warpSize,
     ArrayRefParameter<"unsigned int">:$threadsPerWarp,
     ArrayRefParameter<"unsigned int">:$elementsPerThread,
+    ArrayRefParameter<"unsigned int">:$warpsPerCTA,
     ArrayRefParameter<"unsigned int">:$order,
     ArrayRefParameter<"int64_t">:$logicalShape
   );
@@ -118,6 +120,7 @@ def Warp_DistributionAttr : WarpIR_Attr<"Distribution", "distributed"> {
       `warp_size` `=` $warpSize `,`
       `threadsPerWarp` `=` `[` $threadsPerWarp `]` `,`
       `elements_per_thread` `=` `[` $elementsPerThread `]` `,`
+      `warps_per_cta` `=` `[` $warpsPerCTA `]` `,`
       `order` `=` `[` $order `]` `,`
       `logical_shape` `=` `[` $logicalShape `]`
     `}` `>`

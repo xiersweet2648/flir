@@ -65,12 +65,30 @@ public:
       ConversionPatternRewriter &rewriter) const override {
 
     auto src = adaptor.getSrc();
-  
-    auto resultType =
-        getTypeConverter()->convertType(op.getType());
 
-    if (!resultType)
+    // The type converter independently computes a distribution from each
+    // tensor's own shape, which is wrong for broadcast: the operand and the
+    // broadcasted result must carry the *same* distribution (that's what
+    // SameOperandsAndResultEncoding on warp.broadcast requires), since
+    // broadcasting only replicates values, it never repartitions them.
+    // Instead, take the already-converted operand's encoding and attach it
+    // directly to the (still TTIR-shaped) result type. Mirrors FlagTree's own
+    // TritonBroadcastPattern in TritonToTritonGPUPass.cpp ("This creates a
+    // tensor with the new shape but the argument's layout").
+    auto srcType = dyn_cast<RankedTensorType>(src.getType());
+    auto srcDist = srcType ? dyn_cast_or_null<DistributionAttr>(srcType.getEncoding())
+                           : DistributionAttr();
+    if (!srcDist)
       return failure();
+    // Same warp tile and same lane/warp distribution as the operand; only the
+    // logical shape grows to the broadcasted shape.
+    auto logicalShape = cast<RankedTensorType>(op.getType()).getShape();
+    auto resDist = DistributionAttr::get(
+        getContext(), srcDist.getWarpSize(), srcDist.getThreadsPerWarp(),
+        srcDist.getElementsPerThread(), srcDist.getWarpsPerCTA(),
+        srcDist.getOrder(), logicalShape);
+    auto resultType = RankedTensorType::get(
+        srcType.getShape(), srcType.getElementType(), resDist);
 
     auto newOp = rewriter.create<warp::BroadcastOp>(
         op.getLoc(), resultType, src
