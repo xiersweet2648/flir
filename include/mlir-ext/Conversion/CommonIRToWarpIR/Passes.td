@@ -7,7 +7,8 @@ def CommonIRToWarpIR : Pass<"convert-commonir-to-warpir", "mlir::ModuleOp"> {
   let dependentDialects = ["mlir::arith::ArithDialect",
                            "mlir::triton::TritonDialect",
                            "mlir::triton::gpu::TritonGPUDialect",
-                           "mlir::triton::tile::CommonIRDialect"];
+                           "mlir::triton::tile::CommonIRDialect",
+                           "mlir::scf::SCFDialect"];
   let options = [
       Option<"target", "target",
             "std::string", /*default*/"\"\"",

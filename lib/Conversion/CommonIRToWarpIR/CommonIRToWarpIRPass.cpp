@@ -1,6 +1,7 @@
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h"
 #include "mlir-ext/Conversion/CommonIRToWarpIR/WarpTypeConverter.h"
 #include "mlir-ext/Dialect/WarpIR/IR/WarpIRDialect.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Attributes.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
@@ -35,7 +36,8 @@ inline void setLegalityForTarget(ConversionTarget &target, const WarpTypeConvert
     target.addLegalOp<ModuleOp>();
     target.addIllegalOp<triton::LoadOp>();
 
-    target.addDynamicallyLegalDialect<math::MathDialect, mlir::triton::TritonDialect, arith::ArithDialect>(
+    target.addDynamicallyLegalDialect<math::MathDialect, mlir::triton::TritonDialect, arith::ArithDialect,
+                                      scf::SCFDialect>(
       [&tc](Operation *op) { return tc.isLegal(op); });
 
     target.addDynamicallyLegalOp<mlir::triton::FuncOp>(
@@ -63,6 +65,7 @@ class CommonIRToWarpIRPass
 
         populateTritonPatterns(patterns, typeConverter, numWarps, threadsPerWarp, numCTAs);    
         populateGenericPatterns(patterns, typeConverter);
+        populateSCFPatterns(patterns, typeConverter);
         populateCommonIRPatterns(patterns, typeConverter);
         setLegalityForTarget(target, typeConverter);
 

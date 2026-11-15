@@ -20,6 +20,13 @@ void populateTritonPatterns(RewritePatternSet &patterns,
                             TypeConverter &typeConverter, int numWarps,
                             int threadsPerWarp, int numCTAs);
 
+// scf.for / scf.yield: structural type conversion. scf.for is agnostic to
+// the actual element types of its iter_args/results, it just needs its
+// region's block-argument types and its own result types updated to match
+// the (already-converted) operands flowing in.
+void populateSCFPatterns(RewritePatternSet &patterns,
+                         TypeConverter &typeConverter);
+
 } // namespace warp
 } // namespace triton
 } // namespace mlir

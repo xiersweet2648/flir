@@ -1,4 +1,6 @@
+#include "mlir-ext/Conversion/CommonIRToWarpIR/GenericOpConversion.h"
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir-ext/Dialect/WarpIR/IR/WarpIRDialect.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/IR/Attributes.h"
@@ -166,6 +168,49 @@ void populateTritonPatterns(RewritePatternSet &patterns,
                  ArithConstantPattern>(typeConverter,context);
 
 }
+
+// scf.for is "structurally agnostic" to the element types flowing through
+// it: it just needs (a) the region's block arguments (induction var +
+// iter_args) and (b) its own result types updated to match the
+// already-converted operands. Adapted from FlagTree's own SCFForPattern
+// (lib/Conversion/TritonToTritonGPU/TritonToTritonGPUPass.cpp), which in
+// turn borrows from upstream MLIR's ConvertForOpTypes.
+class WarpSCFForPattern : public OpConversionPattern<scf::ForOp> {
+public:
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(scf::ForOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    auto newOp =
+        cast<scf::ForOp>(rewriter.cloneWithoutRegions(*op.getOperation()));
+    rewriter.inlineRegionBefore(op.getRegion(), newOp.getRegion(),
+                                newOp.getRegion().end());
+    if (failed(rewriter.convertRegionTypes(&newOp.getRegion(),
+                                           *getTypeConverter())))
+      return rewriter.notifyMatchFailure(op, "could not convert body types");
+
+    newOp->setOperands(adaptor.getOperands());
+
+    SmallVector<Type> newResultTypes;
+    if (failed(getTypeConverter()->convertTypes(op.getResultTypes(),
+                                                newResultTypes)))
+      return rewriter.notifyMatchFailure(op, "not a 1:1 type conversion");
+    for (auto it : llvm::zip(newOp.getResults(), newResultTypes))
+      std::get<0>(it).setType(std::get<1>(it));
+
+    rewriter.replaceOp(op, newOp.getResults());
+    return success();
+  }
+};
+
+void populateSCFPatterns(RewritePatternSet &patterns,
+                         TypeConverter &typeConverter) {
+  MLIRContext *context = patterns.getContext();
+  patterns.add<WarpSCFForPattern, GenericOpPattern<scf::YieldOp>>(
+      typeConverter, context);
+}
+
 } // namespace warp
 } // namespace triton
 } // namespace mlir

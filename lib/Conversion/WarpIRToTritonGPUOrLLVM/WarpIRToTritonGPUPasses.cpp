@@ -1,3 +1,4 @@
+#include "mlir-ext/Conversion/CommonIRToWarpIR/CommonIRToWarpIR.h"
 #include "mlir-ext/Conversion/CommonIRToWarpIR/GenericOpConversion.h"
 #include "mlir-ext/Conversion/WarpIRToTritonGPUOrLLVM/Passes.h"
 #include "mlir-ext/Conversion/WarpIRToTritonGPUOrLLVM/WarpIRToTritonGPU.h"
@@ -164,6 +165,10 @@ public:
     populateWarpTensorPatterns(patterns, typeConverter);
     // Same arith / triton re-typing patterns that CommonIRToWarpIR uses.
     populateGenericPatterns(patterns, typeConverter);
+    // scf.for/scf.yield: reuse the same structural pattern as
+    // CommonIRToWarpIR (declared in CommonIRToWarpIR.h); this pass has the
+    // symmetric gap for the same reason.
+    populateSCFPatterns(patterns, typeConverter);
 
     ConversionTarget convTarget(*context);
     convTarget.addLegalOp<ModuleOp>();
