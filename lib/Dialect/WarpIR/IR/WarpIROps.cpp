@@ -51,7 +51,13 @@ LogicalResult DistributionAttr::verify(
     int64_t warpSize,
     ArrayRef<unsigned int> threadsPerWarp,
     ArrayRef<unsigned int> elementsPerThread,
-    ArrayRef<unsigned int> order) {
+    ArrayRef<unsigned int> order,
+    ArrayRef<int64_t> logicalShape) {
+  size_t rank = logicalShape.size();
+  if (threadsPerWarp.size() != rank || elementsPerThread.size() != rank ||
+      order.size() != rank)
+    return emitError() << "threadsPerWarp, elements_per_thread, order and "
+                          "logical_shape must have the same rank";
   return success();
 }
 

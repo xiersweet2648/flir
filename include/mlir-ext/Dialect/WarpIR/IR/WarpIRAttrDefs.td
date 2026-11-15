@@ -84,21 +84,42 @@ def Warp_MmaKind : I32EnumAttr<"MmaKind", "warp-level MMA instruction family", [
 def Warp_DistributionAttr : WarpIR_Attr<"Distribution", "distributed"> {
   let summary = "Lane distribution of a warp-local tensor";
   let description = [{
+    Describes how the elements of one warp-level tile are spread over the lanes
+    of a warp, together with the logical shape of the whole tensor the tile was
+    cut from.
+
+      - warp_size:           number of lanes in a warp.
+      - threadsPerWarp:      lanes per dimension (same meaning as in #ttg.blocked).
+      - elements_per_thread: contiguous elements a lane owns per dimension
+                             (#ttg.blocked sizePerThread).
+      - order:               dimensions from fastest to slowest changing.
+      - logical_shape:       shape of the tensor before it was reduced to a warp
+                             tile. Needed to rebuild the full tensor type when
+                             lowering to TritonGPU.
+
+    Example:
+    ```mlir
+    #warp.distributed<{warp_size = 32, threadsPerWarp = [32],
+                       elements_per_thread = [1], order = [0],
+                       logical_shape = [1024]}>
+    ```
   }];
 
   let parameters = (ins
-    DefaultValuedParameter<"int64_t", "32">:$warpSize,
+    "int64_t":$warpSize,
     ArrayRefParameter<"unsigned int">:$threadsPerWarp,
     ArrayRefParameter<"unsigned int">:$elementsPerThread,
-    ArrayRefParameter<"unsigned int">:$order
+    ArrayRefParameter<"unsigned int">:$order,
+    ArrayRefParameter<"int64_t">:$logicalShape
   );
 
   let assemblyFormat = [{
     `<` `{`
       `warp_size` `=` $warpSize `,`
-      `threadsPerWarp` `=` $threadsPerWarp `,`
-      `elements_per_thread` `=` $elementsPerThread `,`
-      `order` `=` $order
+      `threadsPerWarp` `=` `[` $threadsPerWarp `]` `,`
+      `elements_per_thread` `=` `[` $elementsPerThread `]` `,`
+      `order` `=` `[` $order `]` `,`
+      `logical_shape` `=` `[` $logicalShape `]`
     `}` `>`
   }];
 
