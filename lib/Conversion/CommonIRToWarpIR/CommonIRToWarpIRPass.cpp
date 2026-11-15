@@ -34,7 +34,6 @@ inline void setLegalityForTarget(ConversionTarget &target, const WarpTypeConvert
         mlir::triton::warp::WarpIRDialect>();
     target.addLegalOp<ModuleOp>();
     target.addIllegalOp<triton::LoadOp>();
-    target.addLegalOp<arith::ConstantOp>();
 
     target.addDynamicallyLegalDialect<math::MathDialect, mlir::triton::TritonDialect, arith::ArithDialect>(
       [&tc](Operation *op) { return tc.isLegal(op); });

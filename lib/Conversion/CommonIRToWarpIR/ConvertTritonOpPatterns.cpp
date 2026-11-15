@@ -1,5 +1,6 @@
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h"
 #include "mlir-ext/Dialect/WarpIR/IR/WarpIRDialect.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/IR/Attributes.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
@@ -129,12 +130,40 @@ class LoadOpConversionPattern : public OpConversionPattern<triton::LoadOp> {
 }
 };
 
+// Tensor-typed arith.constant must follow the type converter, otherwise its
+// users (already converted to the per-warp tile type) see a type mismatch.
+// Mirrors ArithConstantPattern in Triton's TritonToTritonGPU.
+class ArithConstantPattern : public OpConversionPattern<arith::ConstantOp> {
+public:
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(arith::ConstantOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    auto retType = dyn_cast_or_null<RankedTensorType>(
+        getTypeConverter()->convertType(op.getType()));
+    if (!retType)
+      return failure();
+    auto value = dyn_cast<DenseElementsAttr>(adaptor.getValue());
+    if (!value)
+      return rewriter.notifyMatchFailure(op, "expected a dense tensor constant");
+    if (!value.isSplat())
+      return rewriter.notifyMatchFailure(
+          op, "only splat tensor constants are supported for now");
+    value = value.resizeSplat(retType);
+    auto newOp = rewriter.replaceOpWithNewOp<arith::ConstantOp>(op, retType, value);
+    newOp->setDiscardableAttrs(op->getDiscardableAttrDictionary());
+    return success();
+  }
+};
+
 void populateTritonPatterns(RewritePatternSet &patterns,
                             TypeConverter &typeConverter, 
                             int numWarps, int threadsPerWarp, int numCTAs){
     MLIRContext *context = patterns.getContext();
     patterns.add<LoadOpConversionPattern, MakeRangeOpConversionPattern, 
-                 ExpandDimsOpConversionPattern, BroadcastOpConversionPattern>(typeConverter,context);
+                 ExpandDimsOpConversionPattern, BroadcastOpConversionPattern,
+                 ArithConstantPattern>(typeConverter,context);
 
 }
 } // namespace warp
