@@ -169,4 +169,14 @@ def Warp_RegToTensorOp : WarpIR_Op<"reg_to_tensor"> {
   let assemblyFormat = "$input attr-dict `:` type($input) `to` type($result)";
 }
 
+def WarpIR_ConvertLayoutOp :
+    WarpIR_Op<"convert_layout", [Pure, SameOperandsAndResultShape,
+                                 SameOperandsAndResultElementType]> {
+  let summary = "Convert between warp tensor layouts";
+  let arguments = (ins TT_Tensor:$src);
+  let results = (outs TT_Tensor:$result);
+  let assemblyFormat = "$src attr-dict `:` type($src) `->` type($result)";
+  let hasFolder = 1;
+}
+
 #endif // WARP_IR_OPS
