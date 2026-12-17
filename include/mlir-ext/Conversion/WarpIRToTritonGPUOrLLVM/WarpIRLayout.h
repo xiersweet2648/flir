@@ -16,22 +16,6 @@ inline gpu::BlockedEncodingAttr asBlockedEncoding(DistributionAttr layout) {
       gpu::CTAEncodingAttr::getDefault(context, warpsPerCTA.size()));
 }
 
-inline RankedTensorType asBlockedTensorType(RankedTensorType type) {
-  if (auto layout = dyn_cast_or_null<DistributionAttr>(type.getEncoding()))
-    return type.cloneWithEncoding(asBlockedEncoding(layout));
-  return type;
-}
-
-inline bool isSingleWarpLayout(RankedTensorType type) {
-  auto encoding = type.getEncoding();
-  if (isa_and_nonnull<DistributionAttr>(encoding))
-    return true;
-  return isa_and_nonnull<gpu::DistributedEncodingTrait>(encoding) &&
-         gpu::getNumCTAs(encoding) == 1 &&
-         llvm::all_of(gpu::getWarpsPerCTA(type),
-                      [](unsigned count) { return count == 1; });
-}
-
 } // namespace mlir::triton::warp
 
 #endif

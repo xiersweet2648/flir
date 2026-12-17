@@ -4,25 +4,6 @@
 namespace mlir::triton::warp {
 namespace {
 
-class ConvertLayoutOpConversion : public ConvertOpToLLVMPattern<ConvertLayoutOp> {
-public:
-  ConvertLayoutOpConversion(LLVMTypeConverter &converter, PatternBenefit benefit,
-                            LowerWarpConvertLayout lower)
-      : ConvertOpToLLVMPattern(converter, benefit), lower(std::move(lower)) {}
-
-  LogicalResult matchAndRewrite(
-      ConvertLayoutOp op, OpAdaptor adaptor,
-      ConversionPatternRewriter &rewriter) const override {
-    if (!isSingleWarpLayout(cast<RankedTensorType>(op.getSrc().getType())) ||
-        !isSingleWarpLayout(cast<RankedTensorType>(op.getType())))
-      return rewriter.notifyMatchFailure(op, "requires two single-warp layouts");
-    return lower(op, adaptor, rewriter);
-  }
-
-private:
-  LowerWarpConvertLayout lower;
-};
-
 template <typename Op>
 class MemoryOpConversion : public ConvertOpToLLVMPattern<Op> {
   using Adaptor = typename Op::Adaptor;
@@ -56,13 +37,6 @@ private:
 };
 
 } // namespace
-
-void populateWarpIRToLLVMConvertLayoutPatterns(
-    LLVMTypeConverter &converter, RewritePatternSet &patterns,
-    PatternBenefit benefit, LowerWarpConvertLayout lowerConvertLayout) {
-  patterns.add<ConvertLayoutOpConversion>(converter, benefit,
-                                          std::move(lowerConvertLayout));
-}
 
 void addWarpTensorToLLVMTypeConversion(LLVMTypeConverter &converter) {
   converter.addConversion(

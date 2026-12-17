@@ -13,12 +13,6 @@ using LowerWarpLoad = std::function<LogicalResult(
     LoadOp, LoadOp::Adaptor, ConversionPatternRewriter &)>;
 using LowerWarpStore = std::function<LogicalResult(
     StoreOp, StoreOp::Adaptor, ConversionPatternRewriter &)>;
-using LowerWarpConvertLayout = std::function<LogicalResult(
-    ConvertLayoutOp, ConvertLayoutOp::Adaptor, ConversionPatternRewriter &)>;
-
-void populateWarpIRToLLVMConvertLayoutPatterns(
-    LLVMTypeConverter &converter, RewritePatternSet &patterns,
-    PatternBenefit benefit, LowerWarpConvertLayout lowerConvertLayout);
 
 void addWarpTensorToLLVMTypeConversion(LLVMTypeConverter &converter);
 
