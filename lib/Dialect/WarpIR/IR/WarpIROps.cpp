@@ -25,6 +25,27 @@
 
 using namespace mlir;
 using namespace mlir::triton::warp;
+
+OpFoldResult ConvertLayoutOp::fold(FoldAdaptor) {
+  if (getSrc().getType() == getType())
+    return getSrc();
+  return {};
+}
+
+LogicalResult ConvertLayoutOp::verify() {
+  auto src = dyn_cast<RankedTensorType>(getSrc().getType());
+  auto dst = dyn_cast<RankedTensorType>(getType());
+  if (!src || !dst || !src.getEncoding() || !dst.getEncoding())
+    return emitOpError("requires encoded source and result tensors");
+  auto srcLayout = dyn_cast<DistributionAttr>(src.getEncoding());
+  auto dstLayout = dyn_cast<DistributionAttr>(dst.getEncoding());
+  if ((srcLayout && srcLayout.getOrder().size() != src.getRank()) ||
+      (dstLayout && dstLayout.getOrder().size() != dst.getRank()))
+    return emitOpError("requires each warp distribution order to match its tensor rank");
+  if (srcLayout && dstLayout && srcLayout.getWarpSize() != dstLayout.getWarpSize())
+    return emitOpError("requires the same warp size on both distributions");
+  return success();
+}
 //===----------------------------------------------------------------------===//
 // LoadOp
 //===----------------------------------------------------------------------===//
