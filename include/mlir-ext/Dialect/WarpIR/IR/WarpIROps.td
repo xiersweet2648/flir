@@ -92,7 +92,7 @@ def Warp_ExpandDimsOp : WarpIR_Op<"expand_dims", [
 
     Example:
     ```mlir
-    %1 = warp.expand_dims %0 {axis = 1 : i32} : tensor<128xf32> -> tensor<128x1xf32>
+    %1 = warp.expand_dims %0 {axis = 1 : i32} : tensor<128xf32, #src> -> tensor<128x1xf32, #dst>
     ```
   }];
 
@@ -108,9 +108,8 @@ def Warp_ExpandDimsOp : WarpIR_Op<"expand_dims", [
   let hasVerifier = 1;
 }
 
-def TT_BroadcastOp : WarpIR_Op<"broadcast", [Pure,
-                                         SameOperandsAndResultElementType,
-                                         SameOperandsAndResultEncoding]> {
+def Warp_BroadcastOp : WarpIR_Op<"broadcast",
+    [Pure, SameOperandsAndResultElementType]> {
     let summary = "broadcast a tensor";
 
     let description = [{

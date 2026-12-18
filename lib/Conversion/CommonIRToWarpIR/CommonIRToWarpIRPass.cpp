@@ -6,7 +6,7 @@
 namespace mlir::triton::warp {
 
 #define GEN_PASS_DEF_COMMONIRTOWARPIR
-#define GEN_PASS_DEF_TRITONMEMORYTOWARPIR
+#define GEN_PASS_DEF_TRITONSIMTTOWARPIR
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h.inc"
 
 static void setLegalityForTarget(ConversionTarget &target,
@@ -61,10 +61,10 @@ static void setMemoryLegalityForTarget(ConversionTarget &target) {
   });
 }
 
-class TritonMemoryToWarpIRPass
-    : public impl::TritonMemoryToWarpIRBase<TritonMemoryToWarpIRPass> {
+class TritonSIMTToWarpIRPass
+    : public impl::TritonSIMTToWarpIRBase<TritonSIMTToWarpIRPass> {
 public:
-  using TritonMemoryToWarpIRBase::TritonMemoryToWarpIRBase;
+  using TritonSIMTToWarpIRBase::TritonSIMTToWarpIRBase;
 
   void runOnOperation() override {
     // Splitting the address calculation across warps or CTAs requires offsets
@@ -87,6 +87,8 @@ public:
     ConversionTarget target(context);
     populateTritonMemoryPatterns(patterns, typeConverter);
     setMemoryLegalityForTarget(target);
+    populateSIMTValuePatterns(patterns, target, typeConverter);
+    populateSIMTViewPatterns(patterns, target, typeConverter);
     if (failed(applyPartialConversion(getOperation(), target,
                                       std::move(patterns))))
       signalPassFailure();

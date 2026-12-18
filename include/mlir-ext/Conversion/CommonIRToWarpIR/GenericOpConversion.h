@@ -44,6 +44,9 @@ void populateGenericArithPatterns(RewritePatternSet &patterns,
                                   TypeConverter &typeConverter);
 void populateGenericPatterns(RewritePatternSet &patterns,
                              TypeConverter &typeConverter);
+void populateSIMTValuePatterns(RewritePatternSet &patterns,
+                               ConversionTarget &target,
+                               TypeConverter &typeConverter);
 
 } // namespace warp
 } // namespace triton
