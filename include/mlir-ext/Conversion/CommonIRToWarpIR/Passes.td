@@ -3,6 +3,7 @@ include "mlir/Pass/PassBase.td"
 
 class WarpConversionPass<string name> : Pass<name, "mlir::ModuleOp"> {
   let dependentDialects = ["mlir::arith::ArithDialect",
+                           "mlir::math::MathDialect",
                            "mlir::triton::TritonDialect",
                            "mlir::triton::gpu::TritonGPUDialect",
                            "mlir::triton::warp::WarpIRDialect",
@@ -30,15 +31,4 @@ def CommonIRToWarpIR : WarpConversionPass<"convert-commonir-to-warpir"> {
              "bool", /*default*/"false",
              "enable trivial source rematerialization">
   ]);
-}
-
-def TritonSIMTToWarpIR : WarpConversionPass<"convert-triton-simt-to-warpir"> {
-  let summary = "Convert the supported single-warp SIMT chain to WarpIR";
-  let dependentDialects = ["mlir::arith::ArithDialect",
-                           "mlir::math::MathDialect",
-                           "mlir::triton::TritonDialect",
-                           "mlir::triton::gpu::TritonGPUDialect",
-                           "mlir::triton::warp::WarpIRDialect",
-                           "mlir::triton::tile::CommonIRDialect"];
-  let options = layoutOptions;
 }

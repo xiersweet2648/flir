@@ -6,7 +6,6 @@
 namespace mlir::triton::warp {
 
 #define GEN_PASS_DEF_COMMONIRTOWARPIR
-#define GEN_PASS_DEF_TRITONSIMTTOWARPIR
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h.inc"
 
 static void setLegalityForTarget(ConversionTarget &target,
@@ -29,27 +28,6 @@ static void setLegalityForTarget(ConversionTarget &target,
   });
 }
 
-class CommonIRToWarpIRPass
-    : public impl::CommonIRToWarpIRBase<CommonIRToWarpIRPass> {
-public:
-  using CommonIRToWarpIRBase::CommonIRToWarpIRBase;
-
-  void runOnOperation() override {
-    MLIRContext &context = getContext();
-    WarpTypeConverter typeConverter(&context, numWarps, threadsPerWarp, numCTAs);
-    RewritePatternSet patterns(&context);
-    ConversionTarget target(context);
-    populateTritonPatterns(patterns, typeConverter, numWarps, threadsPerWarp,
-                           numCTAs);
-    populateGenericPatterns(patterns, typeConverter);
-    populateCommonIRPatterns(patterns, typeConverter);
-    setLegalityForTarget(target, typeConverter);
-    if (failed(applyPartialConversion(getOperation(), target,
-                                      std::move(patterns))))
-      signalPassFailure();
-  }
-};
-
 static void setMemoryLegalityForTarget(ConversionTarget &target) {
   target.addLegalDialect<WarpIRDialect>();
   target.addLegalOp<ModuleOp, UnrealizedConversionCastOp>();
@@ -61,34 +39,41 @@ static void setMemoryLegalityForTarget(ConversionTarget &target) {
   });
 }
 
-class TritonSIMTToWarpIRPass
-    : public impl::TritonSIMTToWarpIRBase<TritonSIMTToWarpIRPass> {
+class CommonIRToWarpIRPass
+    : public impl::CommonIRToWarpIRBase<CommonIRToWarpIRPass> {
 public:
-  using TritonSIMTToWarpIRBase::TritonSIMTToWarpIRBase;
+  using CommonIRToWarpIRBase::CommonIRToWarpIRBase;
 
   void runOnOperation() override {
-    // Splitting the address calculation across warps or CTAs requires offsets
-    // in the pointer expression. Only convert where the CTA is a single warp.
-    if (numWarps != 1 || numCTAs != 1)
-      return;
-
+    using TileShape = WarpTypeConverter::TileShape;
+    const bool useWholeTile = numWarps == 1 && numCTAs == 1;
     MLIRContext &context = getContext();
     WarpTypeConverter typeConverter(&context, numWarps, threadsPerWarp, numCTAs,
-                                    WarpTypeConverter::TileShape::WholeTile);
-    // Resolve boundaries with the surrounding TTIR during TTGIR conversion.
-    auto materialize = [](OpBuilder &builder, RankedTensorType type,
-                          ValueRange inputs, Location loc) -> Value {
-      return UnrealizedConversionCastOp::create(builder, loc, type, inputs)
-          .getResult(0);
-    };
-    typeConverter.addSourceMaterialization(materialize);
-    typeConverter.addTargetMaterialization(materialize);
+                                    useWholeTile ? TileShape::WholeTile
+                                                 : TileShape::SingleWarpSlice);
     RewritePatternSet patterns(&context);
     ConversionTarget target(context);
-    populateTritonMemoryPatterns(patterns, typeConverter);
-    setMemoryLegalityForTarget(target);
-    populateSIMTValuePatterns(patterns, target, typeConverter);
-    populateSIMTViewPatterns(patterns, target, typeConverter);
+
+    if (useWholeTile) {
+      // Resolve boundaries with the surrounding TTIR during TTGIR conversion.
+      auto materialize = [](OpBuilder &builder, RankedTensorType type,
+                            ValueRange inputs, Location loc) -> Value {
+        return UnrealizedConversionCastOp::create(builder, loc, type, inputs)
+            .getResult(0);
+      };
+      typeConverter.addSourceMaterialization(materialize);
+      typeConverter.addTargetMaterialization(materialize);
+      populateTritonMemoryPatterns(patterns, typeConverter);
+      setMemoryLegalityForTarget(target);
+      populateSIMTValuePatterns(patterns, target, typeConverter);
+      populateSIMTViewPatterns(patterns, target, typeConverter);
+    } else {
+      populateTritonPatterns(patterns, typeConverter, numWarps, threadsPerWarp,
+                             numCTAs);
+      populateGenericPatterns(patterns, typeConverter);
+      setLegalityForTarget(target, typeConverter);
+    }
+    populateCommonIRPatterns(patterns, typeConverter);
     if (failed(applyPartialConversion(getOperation(), target,
                                       std::move(patterns))))
       signalPassFailure();
