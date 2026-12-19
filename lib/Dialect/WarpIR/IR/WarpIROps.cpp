@@ -135,10 +135,34 @@ LogicalResult StoreOp::verify() {
                                   getMask(), getDistributionAttr());
 }
 LogicalResult ExpandDimsOp::verify() {
+  auto src = cast<RankedTensorType>(getSrc().getType());
+  auto dst = cast<RankedTensorType>(getType());
+  if (!src.getEncoding() || !dst.getEncoding())
+    return emitOpError("requires encoded source and result tensors");
+  int64_t axis = getAxis();
+  if (dst.getRank() != src.getRank() + 1 || axis < 0 || axis >= dst.getRank())
+    return emitOpError("requires an axis within the result rank");
+  auto shape = llvm::to_vector(src.getShape());
+  shape.insert(shape.begin() + axis, 1);
+  if (ArrayRef<int64_t>(shape) != dst.getShape())
+    return emitOpError("result must insert a size-one dimension at axis");
   return success();
 }
 
 LogicalResult BroadcastOp::verify() {
+  auto src = cast<RankedTensorType>(getSrc().getType());
+  auto dst = cast<RankedTensorType>(getType());
+  if (!src.getEncoding() || !dst.getEncoding())
+    return emitOpError("requires encoded source and result tensors");
+  if (src.getRank() != dst.getRank())
+    return emitOpError("requires matching ranks");
+  for (auto [in, out] : llvm::zip(src.getShape(), dst.getShape()))
+    if (in != 1 && in != out)
+      return emitOpError("can only broadcast dimensions of size one");
+  if (!isa<DistributionAttr>(src.getEncoding()) &&
+      !isa<DistributionAttr>(dst.getEncoding()) &&
+      src.getEncoding() != dst.getEncoding())
+    return emitOpError("requires compatible source and result encodings");
   return success();
 }
 

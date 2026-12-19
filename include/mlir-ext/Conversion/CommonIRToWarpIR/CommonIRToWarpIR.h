@@ -26,6 +26,10 @@ void populateTritonPatterns(RewritePatternSet &patterns,
 void populateTritonMemoryPatterns(RewritePatternSet &patterns,
                                   TypeConverter &typeConverter);
 
+void populateSIMTViewPatterns(RewritePatternSet &patterns,
+                              ConversionTarget &target,
+                              TypeConverter &typeConverter);
+
 } // namespace warp
 } // namespace triton
 } // namespace mlir

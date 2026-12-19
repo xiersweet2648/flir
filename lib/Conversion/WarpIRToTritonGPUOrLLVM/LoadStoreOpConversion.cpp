@@ -4,14 +4,20 @@
 namespace mlir::triton::warp {
 namespace {
 
-class ConvertLayoutOpConversion : public ConvertOpToLLVMPattern<ConvertLayoutOp> {
+template <typename Op>
+class LayoutViewConversion : public ConvertOpToLLVMPattern<Op> {
+  using Adaptor = typename Op::Adaptor;
+  using Lower = std::function<LogicalResult(
+      Op, Adaptor, ConversionPatternRewriter &)>;
+
 public:
-  ConvertLayoutOpConversion(LLVMTypeConverter &converter, PatternBenefit benefit,
-                            LowerWarpConvertLayout lower)
-      : ConvertOpToLLVMPattern(converter, benefit), lower(std::move(lower)) {}
+  LayoutViewConversion(LLVMTypeConverter &converter, PatternBenefit benefit,
+                        Lower lower)
+      : ConvertOpToLLVMPattern<Op>(converter, benefit),
+        lower(std::move(lower)) {}
 
   LogicalResult matchAndRewrite(
-      ConvertLayoutOp op, OpAdaptor adaptor,
+      Op op, Adaptor adaptor,
       ConversionPatternRewriter &rewriter) const override {
     if (!isSingleWarpLayout(cast<RankedTensorType>(op.getSrc().getType())) ||
         !isSingleWarpLayout(cast<RankedTensorType>(op.getType())))
@@ -20,7 +26,7 @@ public:
   }
 
 private:
-  LowerWarpConvertLayout lower;
+  Lower lower;
 };
 
 template <typename Op>
@@ -60,8 +66,18 @@ private:
 void populateWarpIRToLLVMConvertLayoutPatterns(
     LLVMTypeConverter &converter, RewritePatternSet &patterns,
     PatternBenefit benefit, LowerWarpConvertLayout lowerConvertLayout) {
-  patterns.add<ConvertLayoutOpConversion>(converter, benefit,
+  patterns.add<LayoutViewConversion<ConvertLayoutOp>>(converter, benefit,
                                           std::move(lowerConvertLayout));
+}
+
+void populateWarpIRToLLVMViewPatterns(
+    LLVMTypeConverter &converter, RewritePatternSet &patterns,
+    PatternBenefit benefit, LowerWarpExpandDims lowerExpandDims,
+    LowerWarpBroadcast lowerBroadcast) {
+  patterns.add<LayoutViewConversion<ExpandDimsOp>>(
+      converter, benefit, std::move(lowerExpandDims));
+  patterns.add<LayoutViewConversion<BroadcastOp>>(
+      converter, benefit, std::move(lowerBroadcast));
 }
 
 void addWarpTensorToLLVMTypeConversion(LLVMTypeConverter &converter) {

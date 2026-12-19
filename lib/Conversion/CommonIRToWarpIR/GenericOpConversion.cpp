@@ -104,6 +104,89 @@ void populateGenericPatterns(RewritePatternSet &patterns, TypeConverter &typeCon
     populateGenericTritonPatterns(patterns, typeConverter);
 }
 
+namespace {
+bool isSIMTElementwise(Operation *op) {
+  auto dialect = op->getName().getDialectNamespace();
+  return (dialect == "arith" || dialect == "math") &&
+         op->hasTrait<OpTrait::Elementwise>() &&
+         !isa<arith::ConstantOp>(op);
+}
+
+class SIMTElementwisePattern : public ConversionPattern {
+public:
+  SIMTElementwisePattern(TypeConverter &converter, MLIRContext *context)
+      : ConversionPattern(converter, MatchAnyOpTypeTag(), 1, context) {}
+
+  LogicalResult matchAndRewrite(
+      Operation *op, ArrayRef<Value> operands,
+      ConversionPatternRewriter &rewriter) const override {
+    if (!isSIMTElementwise(op))
+      return failure();
+    SmallVector<Type> resultTypes;
+    if (failed(getTypeConverter()->convertTypes(op->getResultTypes(),
+                                                resultTypes)))
+      return failure();
+    OperationState state(op->getLoc(), op->getName());
+    state.addOperands(operands);
+    state.addTypes(resultTypes);
+    state.addAttributes(op->getAttrs());
+    rewriter.replaceOp(op, rewriter.create(state)->getResults());
+    return success();
+  }
+};
+
+class SIMTDenseConstantPattern : public OpConversionPattern<arith::ConstantOp> {
+public:
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult matchAndRewrite(
+      arith::ConstantOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter &rewriter) const override {
+    auto dense = dyn_cast<DenseElementsAttr>(adaptor.getValue());
+    auto type = dyn_cast_or_null<RankedTensorType>(
+        getTypeConverter()->convertType(op.getType()));
+    if (!dense || !type)
+      return failure();
+    auto constant = rewriter.replaceOpWithNewOp<arith::ConstantOp>(
+        op, type, dense.reshape(type));
+    constant->setDiscardableAttrs(op->getDiscardableAttrDictionary());
+    return success();
+  }
+};
+} // namespace
+
+void populateSIMTValuePatterns(RewritePatternSet &patterns,
+                               ConversionTarget &target,
+                               TypeConverter &typeConverter) {
+  target.addDynamicallyLegalDialect<arith::ArithDialect, math::MathDialect>(
+      [&](Operation *op) {
+        return !isSIMTElementwise(op) || typeConverter.isLegal(op);
+      });
+  target.addDynamicallyLegalOp<arith::ConstantOp>(
+      [&](arith::ConstantOp op) {
+        return !isa<DenseElementsAttr>(op.getValue()) ||
+               typeConverter.isLegal(op.getOperation());
+      });
+  target.addDynamicallyLegalOp<
+      triton::MakeRangeOp, triton::SplatOp, triton::AddPtrOp,
+      triton::ExternElementwiseOp, triton::ClampFOp, triton::FpToFpOp,
+      triton::BitcastOp, triton::IntToPtrOp, triton::PtrToIntOp,
+      triton::MulhiUIOp>(
+      [&](Operation *op) { return typeConverter.isLegal(op); });
+  // WholeTile retains make_range's original start and end.
+  patterns.add<GenericOpPattern<triton::MakeRangeOp>,
+               GenericOpPattern<triton::SplatOp>,
+               GenericOpPattern<triton::AddPtrOp>,
+               GenericOpPattern<triton::ExternElementwiseOp>,
+               GenericOpPattern<triton::ClampFOp>,
+               GenericOpPattern<triton::FpToFpOp>,
+               GenericOpPattern<triton::BitcastOp>,
+               GenericOpPattern<triton::IntToPtrOp>,
+               GenericOpPattern<triton::PtrToIntOp>,
+               GenericOpPattern<triton::MulhiUIOp>, SIMTElementwisePattern,
+               SIMTDenseConstantPattern>(typeConverter, patterns.getContext());
+}
+
 } // namespace warp
 } // namespace triton
 } // namespace mlir

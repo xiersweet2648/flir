@@ -149,6 +149,15 @@ void populateTritonMemoryPatterns(RewritePatternSet &patterns,
       typeConverter, patterns.getContext(), PatternBenefit(2));
 }
 
+void populateSIMTViewPatterns(RewritePatternSet &patterns,
+                              ConversionTarget &target,
+                              TypeConverter &typeConverter) {
+  target.addDynamicallyLegalOp<triton::ExpandDimsOp, triton::BroadcastOp>(
+      [&](Operation *op) { return typeConverter.isLegal(op); });
+  patterns.add<ExpandDimsOpConversionPattern, BroadcastOpConversionPattern>(
+      typeConverter, patterns.getContext());
+}
+
 void populateTritonPatterns(RewritePatternSet &patterns,
                             TypeConverter &typeConverter, int numWarps,
                             int threadsPerWarp, int numCTAs) {

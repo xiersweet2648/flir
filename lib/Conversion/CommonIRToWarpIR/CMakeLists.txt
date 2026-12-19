@@ -15,6 +15,8 @@ add_triton_library(CommonIRToWarpIR
   MLIRIR
   MLIRMathDialect
   MLIRPass
+  MLIRSCFDialect
+  MLIRSCFTransforms
   MLIRTensorDialect
   MLIRTransforms
   MLIRSupport
