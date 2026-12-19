@@ -6,30 +6,39 @@
 
 namespace mlir::triton::warp {
 
-/// Express a WarpIR distribution as the equivalent single-warp GPU layout.
-inline gpu::BlockedEncodingAttr asBlockedEncoding(DistributionAttr layout) {
+/// Supply CTA placement while keeping the WarpIR lane and register layout.
+inline gpu::BlockedEncodingAttr
+asBlockedEncoding(DistributionAttr layout, ArrayRef<int64_t> shape,
+                  unsigned numWarps = 1) {
   auto *context = layout.getContext();
+  auto cta = gpu::CTAEncodingAttr::getDefault(context, shape.size());
   SmallVector<unsigned> warpsPerCTA(layout.getOrder().size(), 1);
+  if (numWarps > 1) {
+    auto native = gpu::BlockedEncodingAttr::get(
+        context, shape, layout.getElementsPerThread(), layout.getOrder(),
+        numWarps, layout.getWarpSize(), cta);
+    warpsPerCTA.assign(native.getWarpsPerCTA().begin(),
+                      native.getWarpsPerCTA().end());
+  }
   return gpu::BlockedEncodingAttr::get(
       context, layout.getElementsPerThread(), layout.getThreadsPerWarp(),
-      warpsPerCTA, layout.getOrder(),
-      gpu::CTAEncodingAttr::getDefault(context, warpsPerCTA.size()));
+      warpsPerCTA, layout.getOrder(), cta);
 }
 
-inline RankedTensorType asBlockedTensorType(RankedTensorType type) {
+inline RankedTensorType asBlockedTensorType(RankedTensorType type,
+                                            unsigned numWarps = 1) {
   if (auto layout = dyn_cast_or_null<DistributionAttr>(type.getEncoding()))
-    return type.cloneWithEncoding(asBlockedEncoding(layout));
+    return type.cloneWithEncoding(asBlockedEncoding(layout, type.getShape(),
+                                                   numWarps));
   return type;
 }
 
-inline bool isSingleWarpLayout(RankedTensorType type) {
+inline bool isSingleCTALayout(RankedTensorType type) {
   auto encoding = type.getEncoding();
   if (isa_and_nonnull<DistributionAttr>(encoding))
     return true;
   return isa_and_nonnull<gpu::DistributedEncodingTrait>(encoding) &&
-         gpu::getNumCTAs(encoding) == 1 &&
-         llvm::all_of(gpu::getWarpsPerCTA(type),
-                      [](unsigned count) { return count == 1; });
+         gpu::getNumCTAs(encoding) == 1;
 }
 
 } // namespace mlir::triton::warp
