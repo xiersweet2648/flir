@@ -212,7 +212,7 @@ std::optional<Access> analyzeAccess(Operation *op, PointerAnalysis &analysis) {
 }
 
 DistributionAttr
-inferLayout(Operation *op, const Access &access,
+inferLayout(Operation *op, const Access &access, unsigned numWarps,
             const llvm::MapVector<Operation *, Access> &accesses) {
   auto shape = access.pointer.getShape();
   uint64_t width = access.vectorWidth;
@@ -226,16 +226,21 @@ inferLayout(Operation *op, const Access &access,
         width = std::max(width, found->second.vectorWidth);
     }
   unsigned warpSize = access.original.getWarpSize();
+  uint64_t remainingThreads = uint64_t{warpSize} * numWarps;
   width = std::min(
-      width, std::max<uint64_t>(access.pointer.getNumElements() / warpSize, 1));
+      width,
+      std::max<uint64_t>(access.pointer.getNumElements() / remainingThreads, 1));
   SmallVector<unsigned> elements(shape.size(), 1);
   elements[access.order.front()] = llvm::bit_floor(width);
   SmallVector<unsigned> threads(shape.size(), 1);
   unsigned remaining = warpSize;
   for (unsigned dim : ArrayRef(access.order).drop_back()) {
     auto extent = std::max<int64_t>(shape[dim] / elements[dim], 1);
-    threads[dim] = llvm::bit_floor(std::min<uint64_t>(extent, remaining));
+    auto threadsOnDim =
+        llvm::bit_floor(std::min<uint64_t>(extent, remainingThreads));
+    threads[dim] = std::min<uint64_t>(threadsOnDim, remaining);
     remaining /= threads[dim];
+    remainingThreads /= threadsOnDim;
   }
   threads[access.order.back()] = remaining;
   return DistributionAttr::get(op->getContext(), warpSize, threads, elements,
@@ -284,9 +289,15 @@ class WarpCoalescePass
 public:
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(WarpCoalescePass)
 
+  explicit WarpCoalescePass(int numWarps) : numWarps(numWarps) {}
+
   StringRef getArgument() const override { return "warp-coalesce"; }
 
   void runOnOperation() override {
+    if (numWarps < 1) {
+      getOperation().emitError("warp-coalesce requires a positive warp count");
+      return signalPassFailure();
+    }
     PointerAnalysis analysis;
     llvm::MapVector<Operation *, Access> accesses;
     getOperation().walk([&](Operation *op) {
@@ -296,7 +307,7 @@ public:
     });
     SmallVector<std::pair<Operation *, DistributionAttr>> layouts;
     for (const auto &[op, access] : accesses) {
-      auto layout = inferLayout(op, access, accesses);
+      auto layout = inferLayout(op, access, numWarps, accesses);
       if (layout != access.original)
         layouts.emplace_back(op, layout);
     }
@@ -313,12 +324,15 @@ public:
     if (failed(applyOpPatternsGreedily(conversions, std::move(patterns), config)))
       signalPassFailure();
   }
+
+private:
+  int numWarps;
 };
 
 } // namespace
 
-std::unique_ptr<Pass> createWarpCoalescePass() {
-  return std::make_unique<WarpCoalescePass>();
+std::unique_ptr<Pass> createWarpCoalescePass(int numWarps) {
+  return std::make_unique<WarpCoalescePass>(numWarps);
 }
 
 } // namespace mlir::triton::warp

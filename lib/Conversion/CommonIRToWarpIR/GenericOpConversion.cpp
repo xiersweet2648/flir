@@ -167,13 +167,23 @@ void populateSIMTValuePatterns(RewritePatternSet &patterns,
         return !isa<DenseElementsAttr>(op.getValue()) ||
                typeConverter.isLegal(op.getOperation());
       });
-  target.addDynamicallyLegalOp<triton::MakeRangeOp, triton::SplatOp,
-                                triton::AddPtrOp>(
+  target.addDynamicallyLegalOp<
+      triton::MakeRangeOp, triton::SplatOp, triton::AddPtrOp,
+      triton::ExternElementwiseOp, triton::ClampFOp, triton::FpToFpOp,
+      triton::BitcastOp, triton::IntToPtrOp, triton::PtrToIntOp,
+      triton::MulhiUIOp>(
       [&](Operation *op) { return typeConverter.isLegal(op); });
   // WholeTile retains make_range's original start and end.
   patterns.add<GenericOpPattern<triton::MakeRangeOp>,
                GenericOpPattern<triton::SplatOp>,
-               GenericOpPattern<triton::AddPtrOp>, SIMTElementwisePattern,
+               GenericOpPattern<triton::AddPtrOp>,
+               GenericOpPattern<triton::ExternElementwiseOp>,
+               GenericOpPattern<triton::ClampFOp>,
+               GenericOpPattern<triton::FpToFpOp>,
+               GenericOpPattern<triton::BitcastOp>,
+               GenericOpPattern<triton::IntToPtrOp>,
+               GenericOpPattern<triton::PtrToIntOp>,
+               GenericOpPattern<triton::MulhiUIOp>, SIMTElementwisePattern,
                SIMTDenseConstantPattern>(typeConverter, patterns.getContext());
 }
 

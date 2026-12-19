@@ -5,7 +5,7 @@
 
 namespace mlir::triton::warp {
 
-std::unique_ptr<Pass> createWarpCoalescePass();
+std::unique_ptr<Pass> createWarpCoalescePass(int numWarps = 1);
 
 } // namespace mlir::triton::warp
 
