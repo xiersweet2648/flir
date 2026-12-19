@@ -4,6 +4,7 @@ include "mlir/Pass/PassBase.td"
 class WarpConversionPass<string name> : Pass<name, "mlir::ModuleOp"> {
   let dependentDialects = ["mlir::arith::ArithDialect",
                            "mlir::math::MathDialect",
+                           "mlir::scf::SCFDialect",
                            "mlir::triton::TritonDialect",
                            "mlir::triton::gpu::TritonGPUDialect",
                            "mlir::triton::warp::WarpIRDialect",

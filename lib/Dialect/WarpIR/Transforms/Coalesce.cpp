@@ -266,16 +266,28 @@ void setLayout(Operation *op, DistributionAttr layout,
     auto result = load.getResult();
     auto type = cast<RankedTensorType>(result.getType());
     result.setType(type.cloneWithEncoding(layout));
-    // Restore the consumer layout at the point of use, as in TTGIR layout
-    // propagation. This leaves independent address calculations in place.
+    // Share a restoration across blocks without sinking it into a loop.
+    Value crossBlockValue;
+    auto restoreLayout = [&] {
+      auto convert = ConvertLayoutOp::create(builder, load.getLoc(), type, result);
+      conversions.push_back(convert);
+      return convert.getResult();
+    };
     DenseMap<Operation *, Value> convertedByUser;
     for (OpOperand &use : llvm::make_early_inc_range(result.getUses())) {
+      if (use.getOwner()->getBlock() != load->getBlock()) {
+        if (!crossBlockValue) {
+          builder.setInsertionPointAfter(load);
+          crossBlockValue = restoreLayout();
+        }
+        use.set(crossBlockValue);
+        continue;
+      }
+      // Keep independent address calculations in place within the block.
       auto [entry, inserted] = convertedByUser.try_emplace(use.getOwner());
       if (inserted) {
         builder.setInsertionPoint(use.getOwner());
-        auto convert = ConvertLayoutOp::create(builder, load.getLoc(), type, result);
-        conversions.push_back(convert);
-        entry->second = convert.getResult();
+        entry->second = restoreLayout();
       }
       use.set(entry->second);
     }

@@ -1,6 +1,8 @@
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h"
 #include "mlir-ext/Conversion/CommonIRToWarpIR/WarpTypeConverter.h"
 #include "mlir-ext/Dialect/WarpIR/IR/WarpIRDialect.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/SCF/Transforms/Patterns.h"
 #include "triton/Dialect/TritonGPU/IR/Dialect.h"
 
 namespace mlir::triton::warp {
@@ -67,6 +69,8 @@ public:
       setMemoryLegalityForTarget(target);
       populateSIMTValuePatterns(patterns, target, typeConverter);
       populateSIMTViewPatterns(patterns, target, typeConverter);
+      scf::populateSCFStructuralTypeConversionsAndLegality(typeConverter,
+                                                          patterns, target);
     } else {
       populateTritonPatterns(patterns, typeConverter, numWarps, threadsPerWarp,
                              numCTAs);
