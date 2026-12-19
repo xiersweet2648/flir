@@ -48,7 +48,7 @@ public:
 
   void runOnOperation() override {
     using TileShape = WarpTypeConverter::TileShape;
-    const bool useWholeTile = numWarps == 1 && numCTAs == 1;
+    const bool useWholeTile = numWarps >= 1 && numCTAs == 1;
     MLIRContext &context = getContext();
     WarpTypeConverter typeConverter(&context, numWarps, threadsPerWarp, numCTAs,
                                     useWholeTile ? TileShape::WholeTile

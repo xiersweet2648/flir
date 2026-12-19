@@ -29,7 +29,8 @@ void populateWarpIRToLLVMConvertLayoutPatterns(
     LLVMTypeConverter &converter, RewritePatternSet &patterns,
     PatternBenefit benefit, LowerWarpConvertLayout lowerConvertLayout);
 
-void addWarpTensorToLLVMTypeConversion(LLVMTypeConverter &converter);
+void addWarpTensorToLLVMTypeConversion(LLVMTypeConverter &converter,
+                                      unsigned numWarps = 1);
 
 void populateWarpIRToLLVMMemoryPatterns(LLVMTypeConverter &converter,
                                         RewritePatternSet &patterns,

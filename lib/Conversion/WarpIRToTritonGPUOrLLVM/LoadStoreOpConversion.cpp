@@ -4,6 +4,11 @@
 namespace mlir::triton::warp {
 namespace {
 
+bool hasSingleCTA(Operation *op) {
+  auto module = op->getParentOfType<ModuleOp>();
+  return module && gpu::TritonGPUDialect::getNumCTAs(module) == 1;
+}
+
 template <typename Op>
 class LayoutViewConversion : public ConvertOpToLLVMPattern<Op> {
   using Adaptor = typename Op::Adaptor;
@@ -19,9 +24,10 @@ public:
   LogicalResult matchAndRewrite(
       Op op, Adaptor adaptor,
       ConversionPatternRewriter &rewriter) const override {
-    if (!isSingleWarpLayout(cast<RankedTensorType>(op.getSrc().getType())) ||
-        !isSingleWarpLayout(cast<RankedTensorType>(op.getType())))
-      return rewriter.notifyMatchFailure(op, "requires two single-warp layouts");
+    if (!hasSingleCTA(op) ||
+        !isSingleCTALayout(cast<RankedTensorType>(op.getSrc().getType())) ||
+        !isSingleCTALayout(cast<RankedTensorType>(op.getType())))
+      return rewriter.notifyMatchFailure(op, "requires two single-CTA layouts");
     return lower(op, adaptor, rewriter);
   }
 
@@ -44,17 +50,11 @@ public:
   LogicalResult
   matchAndRewrite(Op op, Adaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    if (auto pointer = dyn_cast<RankedTensorType>(op.getPtr().getType())) {
-      Attribute encoding = pointer.getEncoding();
-      if (isa_and_nonnull<DistributionAttr>(encoding))
-        return lower(op, adaptor, rewriter);
-      auto blocked = dyn_cast_or_null<gpu::BlockedEncodingAttr>(encoding);
-      if (blocked && llvm::all_of(blocked.getWarpsPerCTA(),
-                                  [](unsigned count) { return count == 1; }))
-        return lower(op, adaptor, rewriter);
-    }
+    if (auto pointer = dyn_cast<RankedTensorType>(op.getPtr().getType());
+        pointer && hasSingleCTA(op) && isSingleCTALayout(pointer))
+      return lower(op, adaptor, rewriter);
     return rewriter.notifyMatchFailure(
-        op, "expected a single-warp layout on the pointer tensor");
+        op, "expected a single-CTA layout on the pointer tensor");
   }
 
 private:
@@ -80,13 +80,15 @@ void populateWarpIRToLLVMViewPatterns(
       converter, benefit, std::move(lowerBroadcast));
 }
 
-void addWarpTensorToLLVMTypeConversion(LLVMTypeConverter &converter) {
+void addWarpTensorToLLVMTypeConversion(LLVMTypeConverter &converter,
+                                      unsigned numWarps) {
   converter.addConversion(
-      [&converter](RankedTensorType type) -> std::optional<Type> {
+      [&converter, numWarps](RankedTensorType type) -> std::optional<Type> {
         auto layout = dyn_cast_or_null<DistributionAttr>(type.getEncoding());
         if (!layout)
           return std::nullopt;
-        auto blocked = type.cloneWithEncoding(asBlockedEncoding(layout));
+        auto blocked = type.cloneWithEncoding(
+            asBlockedEncoding(layout, type.getShape(), numWarps));
         Type element = converter.convertType(type.getElementType());
         if (!element)
           return Type{};
