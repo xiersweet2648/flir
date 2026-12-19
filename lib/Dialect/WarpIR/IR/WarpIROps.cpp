@@ -15,6 +15,7 @@
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/OpImplementation.h"
+#include "mlir/IR/PatternMatch.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 
 #include "triton/Tools/Sys/GetEnv.hpp"
@@ -30,6 +31,37 @@ OpFoldResult ConvertLayoutOp::fold(FoldAdaptor) {
   if (getSrc().getType() == getType())
     return getSrc();
   return {};
+}
+
+namespace {
+struct ComposeWarpLayoutConversions : OpRewritePattern<ConvertLayoutOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(ConvertLayoutOp op,
+                                PatternRewriter &rewriter) const override {
+    auto previous = op.getSrc().getDefiningOp<ConvertLayoutOp>();
+    if (!previous)
+      return failure();
+    auto source = cast<RankedTensorType>(previous.getSrc().getType());
+    auto result = cast<RankedTensorType>(op.getType());
+    if (source == result) {
+      rewriter.replaceOp(op, previous.getSrc());
+      return success();
+    }
+    // Compose before the backend classifies the transfer. Two legal shuffles
+    // in target layouts may require shared memory when combined.
+    if (!isa<DistributionAttr>(source.getEncoding()) ||
+        !isa<DistributionAttr>(result.getEncoding()))
+      return failure();
+    rewriter.modifyOpInPlace(op, [&] { op->setOperand(0, previous.getSrc()); });
+    return success();
+  }
+};
+} // namespace
+
+void ConvertLayoutOp::getCanonicalizationPatterns(RewritePatternSet &patterns,
+                                                   MLIRContext *context) {
+  patterns.add<ComposeWarpLayoutConversions>(context);
 }
 
 LogicalResult ConvertLayoutOp::verify() {

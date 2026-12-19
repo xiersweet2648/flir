@@ -176,6 +176,7 @@ def WarpIR_ConvertLayoutOp :
   let results = (outs TT_Tensor:$result);
   let assemblyFormat = "$src attr-dict `:` type($src) `->` type($result)";
   let hasFolder = 1;
+  let hasCanonicalizer = 1;
 }
 
 #endif // WARP_IR_OPS
