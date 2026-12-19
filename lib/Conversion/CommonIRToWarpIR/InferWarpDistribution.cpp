@@ -9,10 +9,11 @@ DistributionAttr inferDistribution(
     mlir::MLIRContext *ctx,
     const llvm::ArrayRef<int64_t> shape,
     int64_t numWarps,
-    int64_t warpSize) {
-
-    auto encoding = mlir::triton::gpu::getDefaultBlockedEncoding(ctx, shape, numWarps, warpSize, 8); 
-    return DistributionAttr::get(ctx, warpSize, encoding.getThreadsPerWarp(), encoding.getSizePerThread(), encoding.getOrder());
+    int64_t warpSize, int64_t numCTAs) {
+    auto encoding = gpu::getDefaultBlockedEncoding(ctx, shape, numWarps,
+                                                   warpSize, numCTAs);
+    return DistributionAttr::get(ctx, warpSize, encoding.getThreadsPerWarp(),
+                                 encoding.getSizePerThread(), encoding.getOrder());
 
 }
 }

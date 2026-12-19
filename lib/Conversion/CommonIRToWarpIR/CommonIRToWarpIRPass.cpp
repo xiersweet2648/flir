@@ -1,79 +1,81 @@
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h"
 #include "mlir-ext/Conversion/CommonIRToWarpIR/WarpTypeConverter.h"
 #include "mlir-ext/Dialect/WarpIR/IR/WarpIRDialect.h"
-#include "mlir/IR/Attributes.h"
-#include "mlir/Pass/Pass.h"
-#include "mlir/Pass/PassManager.h"
-#include "mlir/Transforms/DialectConversion.h"
-#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
-#include "mlir/Transforms/Passes.h"
-#include "triton/Dialect/Triton/IR/Dialect.h"
 #include "triton/Dialect/TritonGPU/IR/Dialect.h"
-#include "mlir-ext/Dialect/CommonIR/IR/CommonIRDialect.h"
-#include "llvm/ADT/StringRef.h"
-#include "llvm/Support/LogicalResult.h"
 
-namespace mlir {
-namespace triton {
-namespace warp{
+namespace mlir::triton::warp {
+
 #define GEN_PASS_DEF_COMMONIRTOWARPIR
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h.inc"
-} // namespace warp
-} // namespace triton
-} // namespace mlir
 
-#define DEBUG_TYPE "commonir-to-warpir-conversion"
+static void setLegalityForTarget(ConversionTarget &target,
+                                 const WarpTypeConverter &typeConverter) {
+  target.addLegalDialect<WarpIRDialect>();
+  target.addLegalOp<ModuleOp, arith::ConstantOp>();
+  target.addDynamicallyLegalDialect<math::MathDialect, TritonDialect,
+                                    arith::ArithDialect>(
+      [&](Operation *op) { return typeConverter.isLegal(op); });
+  target.addDynamicallyLegalOp<triton::FuncOp>([&](triton::FuncOp op) {
+    return typeConverter.isSignatureLegal(op.getFunctionType()) &&
+           typeConverter.isLegal(&op.getBody());
+  });
+  target.addDynamicallyLegalOp<triton::LoadOp>([](triton::LoadOp op) {
+    return !isa<RankedTensorType>(op.getType());
+  });
+  target.addDynamicallyLegalOp<triton::StoreOp>([&](triton::StoreOp op) {
+    return !isGlobalTensorMemoryAccess(op.getValue().getType(), op.getPtr()) &&
+           typeConverter.isLegal(op);
+  });
+}
 
-namespace mlir{
-namespace triton{
-namespace warp{
-
-
-inline void setLegalityForTarget(ConversionTarget &target, const WarpTypeConverter &tc) {
-    target.addLegalDialect<
-        mlir::triton::warp::WarpIRDialect>();
-    target.addLegalOp<ModuleOp>();
-    target.addIllegalOp<triton::LoadOp>();
-    target.addLegalOp<arith::ConstantOp>();
-
-    target.addDynamicallyLegalDialect<math::MathDialect, mlir::triton::TritonDialect, arith::ArithDialect>(
-      [&tc](Operation *op) { return tc.isLegal(op); });
-
-    target.addDynamicallyLegalOp<mlir::triton::FuncOp>(
-      [&tc](mlir::triton::FuncOp f) {
-        return tc.isSignatureLegal(f.getFunctionType()) &&
-               tc.isLegal(&f.getBody());
-      });
-
-    target.addDynamicallyLegalOp<mlir::triton::LoadOp>(
-      [](mlir::triton::LoadOp op) {
-        return !isa<RankedTensorType>(op.getType());
-      });
+static void setMemoryLegalityForTarget(ConversionTarget &target) {
+  target.addLegalDialect<WarpIRDialect>();
+  target.addLegalOp<ModuleOp, UnrealizedConversionCastOp>();
+  target.addDynamicallyLegalOp<triton::LoadOp>([](triton::LoadOp op) {
+    return !isGlobalTensorMemoryAccess(op.getType(), op.getPtr());
+  });
+  target.addDynamicallyLegalOp<triton::StoreOp>([](triton::StoreOp op) {
+    return !isGlobalTensorMemoryAccess(op.getValue().getType(), op.getPtr());
+  });
 }
 
 class CommonIRToWarpIRPass
     : public impl::CommonIRToWarpIRBase<CommonIRToWarpIRPass> {
-  using CommonIRToWarpIRBase<
-      CommonIRToWarpIRPass>::CommonIRToWarpIRBase;
+public:
+  using CommonIRToWarpIRBase::CommonIRToWarpIRBase;
 
-    void runOnOperation() override {
-        auto moduleOp = getOperation();
-        mlir::RewritePatternSet patterns(&getContext());
-        ConversionTarget target(*moduleOp.getContext());
-        WarpTypeConverter typeConverter(&getContext(), numWarps, threadsPerWarp, numCTAs);
+  void runOnOperation() override {
+    using TileShape = WarpTypeConverter::TileShape;
+    const bool useWholeTile = numWarps == 1 && numCTAs == 1;
+    MLIRContext &context = getContext();
+    WarpTypeConverter typeConverter(&context, numWarps, threadsPerWarp, numCTAs,
+                                    useWholeTile ? TileShape::WholeTile
+                                                 : TileShape::SingleWarpSlice);
+    RewritePatternSet patterns(&context);
+    ConversionTarget target(context);
 
-        populateTritonPatterns(patterns, typeConverter, numWarps, threadsPerWarp, numCTAs);    
-        populateGenericPatterns(patterns, typeConverter);
-        populateCommonIRPatterns(patterns, typeConverter);
-        setLegalityForTarget(target, typeConverter);
-
-        if (failed(applyPartialConversion(moduleOp, target, std::move(patterns)))) {
-            return signalPassFailure();
-        }
+    if (useWholeTile) {
+      // Resolve boundaries with the surrounding TTIR during TTGIR conversion.
+      auto materialize = [](OpBuilder &builder, RankedTensorType type,
+                            ValueRange inputs, Location loc) -> Value {
+        return UnrealizedConversionCastOp::create(builder, loc, type, inputs)
+            .getResult(0);
+      };
+      typeConverter.addSourceMaterialization(materialize);
+      typeConverter.addTargetMaterialization(materialize);
+      populateTritonMemoryPatterns(patterns, typeConverter);
+      setMemoryLegalityForTarget(target);
+    } else {
+      populateTritonPatterns(patterns, typeConverter, numWarps, threadsPerWarp,
+                             numCTAs);
+      populateGenericPatterns(patterns, typeConverter);
+      setLegalityForTarget(target, typeConverter);
     }
+    populateCommonIRPatterns(patterns, typeConverter);
+    if (failed(applyPartialConversion(getOperation(), target,
+                                      std::move(patterns))))
+      signalPassFailure();
+  }
 };
 
-
-} // namespace warp
-} // namespace triton
-} // namespace mlir
+} // namespace mlir::triton::warp

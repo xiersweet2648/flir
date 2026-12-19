@@ -7,6 +7,7 @@ namespace mlir::triton::warp {
 using namespace llvm;
 DistributionAttr inferDistribution(mlir::MLIRContext *ctx,
                                    const llvm::ArrayRef<int64_t> shape,
-                                   int64_t numWarps, int64_t warpSize);
+                                   int64_t numWarps, int64_t warpSize,
+                                   int64_t numCTAs);
 
 } // namespace mlir::triton::warp

@@ -1,14 +1,14 @@
 
 include "mlir/Pass/PassBase.td"
 
-def CommonIRToWarpIR : Pass<"convert-commonir-to-warpir", "mlir::ModuleOp"> {
-  let summary = "Convert CommonIR to WarpIR";
-
+class WarpConversionPass<string name> : Pass<name, "mlir::ModuleOp"> {
   let dependentDialects = ["mlir::arith::ArithDialect",
+                           "mlir::math::MathDialect",
                            "mlir::triton::TritonDialect",
                            "mlir::triton::gpu::TritonGPUDialect",
+                           "mlir::triton::warp::WarpIRDialect",
                            "mlir::triton::tile::CommonIRDialect"];
-  let options = [
+  list<Option> layoutOptions = [
       Option<"target", "target",
             "std::string", /*default*/"\"\"",
             "the GPU target, e.g., cuda:80, hip:gfx942">,
@@ -20,9 +20,15 @@ def CommonIRToWarpIR : Pass<"convert-commonir-to-warpir", "mlir::ModuleOp"> {
              "number of threads per warp">,
       Option<"numCTAs", "num-ctas",
              "int32_t", /*default*/"1",
-             "number of ctas in a cga">,
+            "number of ctas in a cga">
+  ];
+}
+
+def CommonIRToWarpIR : WarpConversionPass<"convert-commonir-to-warpir"> {
+  let summary = "Convert CommonIR to WarpIR";
+  let options = !listconcat(layoutOptions, [
       Option<"enableSourceRemat", "enable-source-remat",
              "bool", /*default*/"false",
-             "enable trivial source rematerialization">,
-   ];
+             "enable trivial source rematerialization">
+  ]);
 }

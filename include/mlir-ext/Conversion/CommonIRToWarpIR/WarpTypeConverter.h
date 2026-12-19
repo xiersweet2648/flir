@@ -16,8 +16,11 @@ namespace warp {
 
 class WarpTypeConverter : public TypeConverter {
 public:
+  enum class TileShape { SingleWarpSlice, WholeTile };
+
   WarpTypeConverter(MLIRContext *context, int numWarps, int threadsPerWarp,
-                    int numCTAs);
+                    int numCTAs,
+                    TileShape tileShape = TileShape::SingleWarpSlice);
   int getNumWarps() const { return numWarps; }
   int getThreadsPerWarp() const { return threadsPerWarp; }
   int getNumCTAs() const { return numCTAs; }

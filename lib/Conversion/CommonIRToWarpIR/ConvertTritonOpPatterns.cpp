@@ -1,23 +1,7 @@
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h"
 #include "mlir-ext/Dialect/WarpIR/IR/WarpIRDialect.h"
-#include "mlir/IR/Attributes.h"
-#include "mlir/Pass/Pass.h"
-#include "mlir/Pass/PassManager.h"
-#include "mlir/Transforms/DialectConversion.h"
-#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
-#include "mlir/Transforms/Passes.h"
-#include "triton/Dialect/Triton/IR/Dialect.h"
-#include "triton/Dialect/TritonGPU/IR/Dialect.h"
-#include "mlir-ext/Dialect/CommonIR/IR/CommonIRDialect.h"
-#include "llvm/ADT/StringRef.h"
-#include "llvm/Support/LogicalResult.h"
 
-
-namespace mlir {
-namespace triton {
-namespace warp {
-
-using namespace mlir::triton;
+namespace mlir::triton::warp {
 
 class ExpandDimsOpConversionPattern
     : public OpConversionPattern<triton::ExpandDimsOp> {
@@ -105,38 +89,73 @@ class MakeRangeOpConversionPattern : public OpConversionPattern<triton::MakeRang
     }
 };
 
+bool isGlobalTensorMemoryAccess(Type valueType, Value ptr) {
+  auto value = dyn_cast<RankedTensorType>(valueType);
+  auto pointers = dyn_cast<RankedTensorType>(ptr.getType());
+  if (!value || !pointers || value.getRank() == 0 || value.getEncoding() ||
+      pointers.getEncoding())
+    return false;
+  auto pointer = dyn_cast<triton::PointerType>(pointers.getElementType());
+  return pointer && pointer.getAddressSpace() == 1;
+}
+
 class LoadOpConversionPattern : public OpConversionPattern<triton::LoadOp> {
+public:
   using OpConversionPattern::OpConversionPattern;
-  public:
- 
-  LoadOpConversionPattern(TypeConverter &typeConverter, MLIRContext *context)
-      : OpConversionPattern<triton::LoadOp>(typeConverter, context) {}
 
   LogicalResult
   matchAndRewrite(triton::LoadOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto tensorTy = dyn_cast<RankedTensorType>(op.getResult().getType());
-    auto resultTy = getTypeConverter()->convertType(op.getResult().getType());
-    auto newOp = rewriter.create<warp::LoadOp>(
-        op.getLoc(), TypeRange{resultTy}, 
-        adaptor.getPtr(), adaptor.getMask(), adaptor.getOther(),
-        op.getBoundaryCheckAttr(), op.getPaddingAttr(), op.getCacheAttr(),
-        op.getEvictAttr(), op.getIsVolatileAttr(), op.getFlagtreeHintsAttr()
-    );
-    newOp->setDiscardableAttrs(op->getDiscardableAttrDictionary());
-    rewriter.replaceOp(op, newOp->getResults());
+    if (!isa<RankedTensorType>(op.getType()))
+      return failure();
+
+    Type resultType = getTypeConverter()->convertType(op.getType());
+    auto load = warp::LoadOp::create(
+        rewriter, op.getLoc(), resultType, adaptor.getPtr(), adaptor.getMask(),
+        adaptor.getOther(), op.getBoundaryCheckAttr(), op.getPaddingAttr(),
+        op.getCacheAttr(), op.getEvictAttr(), op.getIsVolatileAttr(),
+        op.getFlagtreeHintsAttr(), /*distribution=*/nullptr);
+    load->setDiscardableAttrs(op->getDiscardableAttrDictionary());
+    rewriter.replaceOp(op, load.getResult());
     return success();
-}
+  }
 };
 
-void populateTritonPatterns(RewritePatternSet &patterns,
-                            TypeConverter &typeConverter, 
-                            int numWarps, int threadsPerWarp, int numCTAs){
-    MLIRContext *context = patterns.getContext();
-    patterns.add<LoadOpConversionPattern, MakeRangeOpConversionPattern, 
-                 ExpandDimsOpConversionPattern, BroadcastOpConversionPattern>(typeConverter,context);
+class StoreOpConversionPattern : public OpConversionPattern<triton::StoreOp> {
+public:
+  using OpConversionPattern::OpConversionPattern;
 
+  LogicalResult
+  matchAndRewrite(triton::StoreOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    if (!isGlobalTensorMemoryAccess(op.getValue().getType(), op.getPtr()))
+      return failure();
+
+    auto store = warp::StoreOp::create(
+        rewriter, op.getLoc(), adaptor.getValue(), adaptor.getPtr(),
+        adaptor.getMask(), op.getBoundaryCheckAttr(), op.getCacheAttr(),
+        op.getEvictAttr(), op->getAttrOfType<BoolAttr>("tt.is_volatile"),
+        op->getAttrOfType<StringAttr>("tt.flagtree_hints"),
+        /*distribution=*/nullptr, /*layout=*/nullptr);
+    store->setDiscardableAttrs(op->getDiscardableAttrDictionary());
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
+void populateTritonMemoryPatterns(RewritePatternSet &patterns,
+                                  TypeConverter &typeConverter) {
+  patterns.add<LoadOpConversionPattern, StoreOpConversionPattern>(
+      typeConverter, patterns.getContext(), PatternBenefit(2));
 }
-} // namespace warp
-} // namespace triton
-} // namespace mlir
+
+void populateTritonPatterns(RewritePatternSet &patterns,
+                            TypeConverter &typeConverter, int numWarps,
+                            int threadsPerWarp, int numCTAs) {
+  patterns.add<MakeRangeOpConversionPattern, ExpandDimsOpConversionPattern,
+               BroadcastOpConversionPattern>(typeConverter,
+                                             patterns.getContext());
+  populateTritonMemoryPatterns(patterns, typeConverter);
+}
+
+} // namespace mlir::triton::warp

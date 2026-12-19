@@ -47,15 +47,16 @@ class WarpIR_Op<string mnemonic, list<Trait> traits = []> :
 
 
 def WarpIR_LoadOp :
-    WarpIR_Op<"load", [MemoryEffects<[MemRead]>,AttrSizedOperandSegments]> {
+    WarpIR_Op<"load", [DeclareOpInterfaceMethods<MemoryEffectsOpInterface>,
+                       AttrSizedOperandSegments]> {
 
   let summary = "Cooperative warp-level load";
 
   let description = [{
     Loads a tensor cooperatively across all lanes of a warp.
 
-    Unlike tt.load, the operation explicitly describes the distribution
-    of the loaded elements among warp lanes.
+    The distribution of loaded elements among warp lanes is recorded in the
+    distribution attribute or in the result tensor encoding.
   }];
 
   let arguments = (ins
@@ -69,8 +70,9 @@ def WarpIR_LoadOp :
     DefaultValuedAttr<TT_EvictionPolicyAttr, "::mlir::triton::EvictionPolicy::NORMAL">:$evict,
     DefaultValuedAttr<BoolAttr, "false">:$isVolatile,
     // begin flagtree tle
-    DefaultValuedAttr<StrAttr, "\"\"">:$flagtree_hints
+    DefaultValuedAttr<StrAttr, "\"\"">:$flagtree_hints,
     // end flagtree tle
+    OptionalAttr<Warp_DistributionAttr>:$distribution
   );
 
   let results = (outs
@@ -133,19 +135,28 @@ def TT_BroadcastOp : WarpIR_Op<"broadcast", [Pure,
 //===----------------------------------------------------------------------===//
 
 def WarpIR_StoreOp :
-    WarpIR_Op<"store", [MemoryEffects<[MemWrite]>]> {
+    WarpIR_Op<"store", [DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
 
   let summary = "Cooperative warp-level store";
 
   let arguments = (ins
-    Warp_RegType:$src,
-    Warp_PtrType:$dst,
+    AnyTypeOf<[TT_Type, Warp_RegType]>:$value,
+    AnyTypeOf<[TT_PtrLike, TT_TensorPtr, Warp_PtrType]>:$ptr,
+    Optional<TT_BoolLike>:$mask,
+    DefaultValuedAttr<DenseI32ArrayAttr, "::llvm::ArrayRef<int32_t>{}">:$boundaryCheck,
+    DefaultValuedAttr<TT_CacheModifierAttr, "::mlir::triton::CacheModifier::NONE">:$cache,
+    DefaultValuedAttr<TT_EvictionPolicyAttr, "::mlir::triton::EvictionPolicy::NORMAL">:$evict,
+    OptionalAttr<BoolAttr>:$isVolatile,
+    OptionalAttr<StrAttr>:$flagtree_hints,
+    // Tensor stores use distribution. Legacy !warp.reg / !warp.ptr stores
+    // keep the layout spelling so existing IR can still be read.
+    OptionalAttr<Warp_DistributionAttr>:$distribution,
     OptionalAttr<Warp_DistributionAttr>:$layout
   );
 
   let assemblyFormat = [{
-    $src `->` $dst attr-dict
-    `:` type($src) `,` type($dst)
+    $value `->` $ptr (`,` $mask^)? attr-dict
+    `:` type($value) `,` type($ptr) (`,` type($mask)^)?
   }];
 }
 
@@ -156,6 +167,16 @@ def Warp_RegToTensorOp : WarpIR_Op<"reg_to_tensor"> {
   let results = (outs AnyRankedTensor:$result);
 
   let assemblyFormat = "$input attr-dict `:` type($input) `to` type($result)";
+}
+
+def WarpIR_ConvertLayoutOp :
+    WarpIR_Op<"convert_layout", [Pure, SameOperandsAndResultShape,
+                                 SameOperandsAndResultElementType]> {
+  let summary = "Convert between warp tensor layouts";
+  let arguments = (ins TT_Tensor:$src);
+  let results = (outs TT_Tensor:$result);
+  let assemblyFormat = "$src attr-dict `:` type($src) `->` type($result)";
+  let hasFolder = 1;
 }
 
 #endif // WARP_IR_OPS
